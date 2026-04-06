@@ -1,0 +1,602 @@
+Sub CompareLatestFolders()
+   Dim fs As Object
+   Dim folderReceived As Object
+   Dim folderLatest As Object
+   Dim folderReports As Object
+   Dim folderReference As Object
+   Dim folderScreenList As Object
+   Dim subFolderReceived As Object
+   Dim subFolderLatest As Object
+   Dim fileReceived As Object
+   Dim fileLatest As Object
+   Dim pathReceived As String
+   Dim pathLatest As String
+   Dim reportsFolderPath As String
+   Dim referenceFolderPath As String
+   Dim screenListFolderPath As String
+   Dim issueManagementFolderPath As String
+   Dim phase34FolderPath As String
+   Dim ws As Worksheet
+   Dim dictReceived As Object
+   Dim dictLatest As Object
+   Dim rowIndex As Long
+   Dim key As Variant
+   Dim backupPath As String
+   Dim fileDictReceived As Object
+   Dim fileDictLatest As Object
+   Dim fileKey As Variant
+   Dim needsUpdate As Boolean
+   Dim foundBF As Boolean
+   Dim foundScreenListFile As Boolean
+   Dim foundIssueManagementFile As Boolean
+   Dim specialUpdateList As String
+   On Error GoTo ErrorHandler
+
+   pathReceived = Trim(Worksheets("Sheet2").Range("E4").Value)
+   pathLatest = Trim(Worksheets("Sheet2").Range("E6").Value)
+
+   If pathReceived = "" Or pathLatest = "" Then
+       MsgBox "パスを入力してください", vbCritical, "フォルダが未入力"
+       Exit Sub
+   End If
+
+   Set fs = CreateObject("Scripting.FileSystemObject")
+
+   If Not fs.FolderExists(pathReceived) Then
+       MsgBox "フォルダが存在しません (E4): " & pathReceived, vbCritical, "フォルダが見つかりません"
+       Exit Sub
+   End If
+   If Not fs.FolderExists(pathLatest) Then
+       MsgBox "フォルダが存在しません (E6): " & pathLatest, vbCritical, "フォルダが見つかりません"
+       Exit Sub
+   End If
+
+   reportsFolderPath = pathLatest & "\3_各種定義に関する報告書、法令様式"
+   If Not fs.FolderExists(reportsFolderPath) Then
+       fs.CreateFolder reportsFolderPath
+   End If
+
+   referenceFolderPath = pathLatest & "\参考様式"
+   If Not fs.FolderExists(referenceFolderPath) Then
+       fs.CreateFolder referenceFolderPath
+   End If
+
+   screenListFolderPath = pathLatest & "\2_画面・帳票一覧_別紙"
+   If Not fs.FolderExists(screenListFolderPath) Then
+       fs.CreateFolder screenListFolderPath
+   End If
+   backupPath = screenListFolderPath & "\old"
+   If Not fs.FolderExists(backupPath) Then
+       fs.CreateFolder backupPath
+   End If
+
+   issueManagementFolderPath = Left(pathLatest, InStrRev(pathLatest, "\")) & "30.課題管理"
+   If Not fs.FolderExists(issueManagementFolderPath) Then
+       fs.CreateFolder issueManagementFolderPath
+   End If
+   backupPath = issueManagementFolderPath & "\old"
+   If Not fs.FolderExists(backupPath) Then
+       fs.CreateFolder backupPath
+   End If
+
+   Set folderReceived = fs.GetFolder(pathReceived)
+   Set folderLatest = fs.GetFolder(reportsFolderPath)
+
+   On Error Resume Next
+   Set ws = Worksheets("Sheet1")
+   If ws Is Nothing Then
+       MsgBox "Sheet1 が見つかりません。Sheet1 を作成してください。", vbCritical, "シートエラー"
+       Exit Sub
+   End If
+   On Error GoTo ErrorHandler
+
+   ws.Cells.Clear
+
+   ws.Range("A1").Value = "サブフォルダ名 (BF-RD)"
+   ws.Range("B1").Value = "受領資料フォルダ 更新日時"
+   ws.Range("C1").Value = "最新設計書フォルダ 更新日時"
+   ws.Range("D1").Value = "更新されたファイル"
+
+   With ws.Range("A1:D1")
+       .Font.Bold = True
+       .Interior.Color = vbYellow
+       .Borders.LineStyle = xlContinuous
+   End With
+
+   Set dictReceived = CreateObject("Scripting.Dictionary")
+   Set dictLatest = CreateObject("Scripting.Dictionary")
+
+   foundBF = False
+   foundScreenListFile = False
+   foundIssueManagementFile = False
+   specialUpdateList = ""
+
+     For Each fileReceived In folderReceived.Files
+       If UCase(fileReceived.Name) Like "LO-DR_画面・帳票一覧_（別紙）*" Then
+           On Error Resume Next
+           Set folderScreenList = fs.GetFolder(screenListFolderPath)
+           For Each fileLatest In folderScreenList.Files
+               If UCase(fileLatest.Name) Like "LO-DR_画面・帳票一覧_（別紙）*" Then
+                   Dim targetPath As String
+                   targetPath = screenListFolderPath & "\old\" & fileLatest.Name
+                   If Not fs.FileExists(targetPath) Then
+                       fs.MoveFile fileLatest.Path, targetPath
+                       If Err.Number <> 0 Then
+                           Debug.Print "Error moving LO-DR file to old: " & fileLatest.Path & " - " & Err.Description
+                       End If
+                   Else
+                       Debug.Print "File already exists in old folder, skipping: " & targetPath
+                   End If
+               End If
+           Next fileLatest
+           On Error GoTo ErrorHandler
+           fs.CopyFile fileReceived.Path, screenListFolderPath & "\" & fileReceived.Name, True
+           If Err.Number = 0 Then
+               specialUpdateList = specialUpdateList & fileReceived.Name & " (更新 " & Format(fileReceived.DateLastModified, "yyyy/mm/dd hh:nn") & "); "
+               foundScreenListFile = True
+           Else
+               Debug.Print "Error copying LO-DR file: " & fileReceived.Path & " - " & Err.Description
+           End If
+           On Error GoTo ErrorHandler
+       End If
+   Next fileReceived
+
+   If Not foundScreenListFile Then
+       Call ScanSubFoldersForScreenList(fs, folderReceived, screenListFolderPath, screenListFolderPath & "\old", specialUpdateList, foundScreenListFile)
+   End If
+
+   For Each fileReceived In folderReceived.Files
+       If UCase(fileReceived.Name) Like "課題管理*" Then
+           On Error Resume Next
+           Set folderScreenList = fs.GetFolder(issueManagementFolderPath)
+           For Each fileLatest In folderScreenList.Files
+               If UCase(fileLatest.Name) Like "課題管理*" Then
+                   targetPath = issueManagementFolderPath & "\old\" & fileLatest.Name
+                   If Not fs.FileExists(targetPath) Then
+                       fs.MoveFile fileLatest.Path, targetPath
+                       If Err.Number <> 0 Then
+                           Debug.Print "Error moving Issue Management file to old: " & fileLatest.Path & " - " & Err.Description
+                       End If
+                   Else
+                       Debug.Print "File already exists in old folder, skipping: " & targetPath
+                   End If
+               End If
+           Next fileLatest
+           On Error GoTo ErrorHandler
+           fs.CopyFile fileReceived.Path, issueManagementFolderPath & "\" & fileReceived.Name, True
+           If Err.Number = 0 Then
+               specialUpdateList = specialUpdateList & fileReceived.Name & " (更新 " & Format(fileReceived.DateLastModified, "yyyy/mm/dd hh:nn") & "); "
+               foundIssueManagementFile = True
+           Else
+               Debug.Print "Error copying Issue Management file: " & fileReceived.Path & " - " & Err.Description
+           End If
+           On Error GoTo ErrorHandler
+       End If
+   Next fileReceived
+
+   If Not foundIssueManagementFile Then
+       Call ScanSubFoldersForIssueManagement(fs, folderReceived, issueManagementFolderPath, issueManagementFolderPath & "\old", specialUpdateList, foundIssueManagementFile)
+   End If
+
+   Call ScanSubFoldersForBF(fs, folderReceived, dictReceived, foundBF, pathReceived)
+
+' Duyet tat ca cac thu muc con trong reportsFolderPath de tim thu muc BF-RD
+Set folderLatest = fs.GetFolder(reportsFolderPath)
+Call ScanSubFoldersForBF(fs, folderLatest, dictLatest, foundBF, reportsFolderPath)
+
+   rowIndex = 2
+
+   For Each key In dictReceived.Keys
+       ws.Range("A" & rowIndex).Value = key
+       ws.Range("B" & rowIndex).Value = Format(dictReceived(key)(0), "yyyy/mm/dd hh:nn:ss")
+
+       Dim updateList As String
+       updateList = ""
+
+       If dictLatest.Exists(key) Then
+           ws.Range("C" & rowIndex).Value = Format(dictLatest(key)(0), "yyyy/mm/dd hh:nn:ss")
+           If dictReceived(key)(0) = dictLatest(key)(0) Then
+               ws.Range("A" & rowIndex & ":C" & rowIndex).Interior.Color = vbGreen
+               ws.Range("D" & rowIndex).Value = "変更なし"
+           ElseIf dictReceived(key)(0) > dictLatest(key)(0) Then
+               ws.Range("A" & rowIndex & ":C" & rowIndex).Interior.Color = vbRed
+           Else
+               ws.Range("A" & rowIndex & ":C" & rowIndex).Interior.Color = vbGreen
+               ws.Range("D" & rowIndex).Value = "変更なし"
+           End If
+       Else
+           ws.Range("C" & rowIndex).Value = "最新設計書フォルダに見つかりません"
+       End If
+
+       If dictLatest.Exists(key) Then
+           If Not fs.FolderExists(dictReceived(key)(1)) Then
+               Debug.Print "無効なフォルダパス: " & dictReceived(key)(1)
+               GoTo NextKey
+           End If
+           On Error Resume Next
+           Set subFolderReceived = fs.GetFolder(dictReceived(key)(1))
+           If Err.Number <> 0 Then
+               Debug.Print "Error accessing received folder: " & dictReceived(key)(1) & " - " & Err.Description
+               On Error GoTo ErrorHandler
+               GoTo NextKey
+           End If
+           Set subFolderLatest = fs.GetFolder(dictLatest(key)(1))
+           If Err.Number <> 0 Then
+               Debug.Print "Error accessing latest folder: " & dictLatest(key)(1) & " - " & Err.Description
+               On Error GoTo ErrorHandler
+               GoTo NextKey
+           End If
+           On Error GoTo ErrorHandler
+
+           backupPath = subFolderLatest.Path & "\old"
+           If Not fs.FolderExists(backupPath) Then
+               fs.CreateFolder backupPath
+           End If
+
+           Set fileDictReceived = CreateObject("Scripting.Dictionary")
+           Set fileDictLatest = CreateObject("Scripting.Dictionary")
+
+           For Each fileReceived In subFolderReceived.Files
+               fileDictReceived(fileReceived.Name) = fileReceived.DateLastModified
+           Next fileReceived
+
+           For Each fileLatest In subFolderLatest.Files
+               fileDictLatest(fileLatest.Name) = fileLatest.DateLastModified
+           Next fileLatest
+
+           needsUpdate = False
+           For Each fileKey In fileDictReceived.Keys
+               If fileDictLatest.Exists(fileKey) Then
+                   If fileDictReceived(fileKey) > fileDictLatest(fileKey) Then
+                       needsUpdate = True
+                       Exit For
+                   End If
+               Else
+                   needsUpdate = True
+                   Exit For
+               End If
+           Next fileKey
+
+           If needsUpdate Or dictReceived(key)(0) > dictLatest(key)(0) Then
+               For Each fileLatest In subFolderLatest.Files
+                   If (UCase(Right(fileLatest.Name, 5)) = ".XLSX" Or UCase(Right(fileLatest.Name, 4)) = ".PDF") And UCase(Left(fileLatest.Name, 6)) <> "A15596" And UCase(Left(fileLatest.Name, 5)) = "BF-RD" Then
+                       If fileDictReceived.Exists(fileLatest.Name) Then
+                           If fileDictReceived(fileLatest.Name) <= fileLatest.DateLastModified Then
+                               Debug.Print "Skipping move to old for " & fileLatest.Name & ": Same or older date"
+                               GoTo SkipMove
+                           End If
+                       End If
+                       targetPath = backupPath & "\" & fileLatest.Name
+                       If fs.FileExists(subFolderLatest.Path & "\" & fileLatest.Name) Then
+                           If fs.FileExists(targetPath) Then
+                               On Error Resume Next
+                               fs.DeleteFile targetPath
+                               If Err.Number <> 0 Then
+                                   Debug.Print "Error deleting existing file in old folder: " & targetPath & " - " & Err.Description
+                               End If
+                               On Error GoTo ErrorHandler
+                           End If
+                           On Error Resume Next
+                           fs.MoveFile subFolderLatest.Path & "\" & fileLatest.Name, targetPath
+                           If Err.Number <> 0 Then
+                               Debug.Print "Error moving BF-RD file to old: " & fileLatest.Path & " - " & Err.Description
+                               MsgBox "Khong th? di chuy?n file: " & fileLatest.Name & ". L?i: " & Err.Description, vbCritical
+                           Else
+                               Debug.Print "Moved file to old: " & fileLatest.Name
+                           End If
+                           On Error GoTo ErrorHandler
+                       End If
+SkipMove:
+                   End If
+               Next fileLatest
+
+               For Each fileKey In fileDictReceived.Keys
+                   If fileDictLatest.Exists(fileKey) Then
+                       If fileDictReceived(fileKey) > fileDictLatest(fileKey) Then
+                           If fs.FileExists(subFolderReceived.Path & "\" & fileKey) Then
+                               On Error Resume Next
+                               If UCase(Right(fileKey, 5)) = ".XLSX" And UCase(Left(fileKey, 6)) <> "A15596" Then
+                                   ' neu ton tai thi minh di chuyen vao thu muc old truoc
+                                   If fs.FileExists(subFolderLatest.Path & "\" & fileKey) Then
+                                       targetPath = backupPath & "\" & fileKey
+                                       If fs.FileExists(targetPath) Then
+                                           fs.DeleteFile targetPath
+                                       End If
+                                       fs.MoveFile subFolderLatest.Path & "\" & fileKey, targetPath
+                                       If Err.Number <> 0 Then
+                                           Debug.Print "Error moving existing file to old: " & fileKey & " - " & Err.Description
+                                       End If
+                                   End If
+                                   ' sau docopy file moi vao
+                                   fs.CopyFile subFolderReceived.Path & "\" & fileKey, subFolderLatest.Path & "\" & fileKey
+                                   If Err.Number = 0 Then
+                                       updateList = updateList & fileKey & " (更新 " & Format(fileDictReceived(fileKey), "yyyy/mm/dd hh:nn") & "); "
+                                   Else
+                                       Debug.Print "Error copying " & fileKey & ": " & Err.Description
+                                   End If
+                               Else
+                                   targetPath = backupPath & "\" & fileKey
+                                   If Not fs.FileExists(targetPath) Then
+                                       fs.CopyFile subFolderLatest.Path & "\" & fileKey, targetPath, True
+                                   End If
+                                   If UCase(Right(fileKey, 4)) = ".TXT" Then
+                                       Dim oldFileDate As String
+                                       oldFileDate = Format(fileDictReceived(fileKey), "yyyymmdd")
+                                       Dim newFileName As String
+                                       newFileName = oldFileDate & "_" & fileKey
+                                       fs.CopyFile subFolderReceived.Path & "\" & fileKey, subFolderLatest.Path & "\" & newFileName, True
+                                       If Err.Number = 0 Then
+                                           updateList = updateList & newFileName & " (更新 " & Format(fileDictReceived(fileKey), "yyyy/mm/dd hh:nn") & "); "
+                                       Else
+                                           Debug.Print "Error copying " & newFileName & ": " & Err.Description
+                                       End If
+                                   Else
+                                       ' N?u file ?a t?n t?i trong BF-RD, di chuy?n vao old tr??c
+                                       If fs.FileExists(subFolderLatest.Path & "\" & fileKey) Then
+                                           targetPath = backupPath & "\" & fileKey
+                                           If fs.FileExists(targetPath) Then
+                                               fs.DeleteFile targetPath
+                                           End If
+                                           fs.MoveFile subFolderLatest.Path & "\" & fileKey, targetPath
+                                           If Err.Number <> 0 Then
+                                               Debug.Print "Error moving existing file to old: " & fileKey & " - " & Err.Description
+                                           End If
+                                       End If
+                                       ' Sau ?o copy file m?i vao
+                                       fs.CopyFile subFolderReceived.Path & "\" & fileKey, subFolderLatest.Path & "\" & fileKey
+                                       If Err.Number = 0 Then
+                                           updateList = updateList & fileKey & " (更新 " & Format(fileDictReceived(fileKey), "yyyy/mm/dd hh:nn") & "); "
+                                       Else
+                                           Debug.Print "Error copying " & fileKey & ": " & Err.Description
+                                       End If
+                                   End If
+                               End If
+                               If UCase(Left(fileKey, 7)) = "A15596A" Then
+                                   If fs.FileExists(referenceFolderPath & "\" & fileKey) Then
+                                       fs.DeleteFile referenceFolderPath & "\" & fileKey
+                                   End If
+                                   fs.CopyFile subFolderReceived.Path & "\" & fileKey, referenceFolderPath & "\" & fileKey, True
+                                   If Err.Number = 0 Then
+                                       updateList = updateList & fileKey & " (更新 " & Format(fileDictReceived(fileKey), "yyyy/mm/dd hh:nn") & "); "
+                                   Else
+                                       Debug.Print "Error copying " & fileKey & ": " & Err.Description
+                                   End If
+                               End If
+                               On Error GoTo ErrorHandler
+                           End If
+                       End If
+                   Else
+                       If fs.FileExists(subFolderReceived.Path & "\" & fileKey) Then
+                           On Error Resume Next
+                           If UCase(Right(fileKey, 4)) = ".TXT" Then
+                               Dim newFileDate As String
+                               newFileDate = Format(fileDictReceived(fileKey), "yyyymmdd")
+                               Dim newTxtFileName As String
+                               newTxtFileName = newFileDate & "_" & fileKey
+                               fs.CopyFile subFolderReceived.Path & "\" & fileKey, subFolderLatest.Path & "\" & newTxtFileName, True
+                               If Err.Number = 0 Then
+                                   updateList = updateList & newTxtFileName & " (更新 " & Format(fileDictReceived(fileKey), "yyyy/mm/dd hh:nn") & "); "
+                               Else
+                                   Debug.Print "Error copying " & newTxtFileName & ": " & Err.Description
+                               End If
+                           Else
+                               fs.CopyFile subFolderReceived.Path & "\" & fileKey, subFolderLatest.Path & "\" & fileKey, True
+                               If Err.Number = 0 Then
+                                   updateList = updateList & fileKey & " (更新 " & Format(fileDictReceived(fileKey), "yyyy/mm/dd hh:nn") & "); "
+                               Else
+                                   Debug.Print "Error copying " & fileKey & ": " & Err.Description
+                               End If
+                           End If
+                           If UCase(Left(fileKey, 7)) = "A15596A" Then
+                               If fs.FileExists(referenceFolderPath & "\" & fileKey) Then
+                                   fs.DeleteFile referenceFolderPath & "\" & fileKey
+                               End If
+                               fs.CopyFile subFolderReceived.Path & "\" & fileKey, referenceFolderPath & "\" & fileKey, True
+                               If Err.Number = 0 Then
+                                   updateList = updateList & fileKey & " (更新 " & Format(fileDictReceived(fileKey), "yyyy/mm/dd hh:nn") & "); "
+                               Else
+                                   Debug.Print "Error copying " & fileKey & ": " & Err.Description
+                               End If
+                           End If
+                           On Error GoTo ErrorHandler
+                       End If
+                   End If
+               Next fileKey
+               If Len(updateList) > 0 Then
+                   ws.Range("D" & rowIndex).Value = Replace(Left(updateList, Len(updateList) - 2), "; ", vbCrLf)
+                   ws.Range("D" & rowIndex).WrapText = True
+               ElseIf dictReceived(key)(0) > dictLatest(key)(0) Then
+                   ws.Range("D" & rowIndex).Value = "ファイルの更新を確認しました"
+               End If
+           End If
+       Else
+           If Not fs.FolderExists(dictReceived(key)(1)) Then
+               Debug.Print "無効なフォルダパス: " & dictReceived(key)(1)
+               GoTo NextKey
+           End If
+           On Error Resume Next
+           fs.CopyFolder dictReceived(key)(1), reportsFolderPath & "\" & key, True
+           If Err.Number = 0 Then
+               updateList = key & " - 新規フォルダ (更新 " & Format(dictReceived(key)(0), "yyyy/mm/dd hh:nn") & "); "
+           Else
+               Debug.Print "Error copying BF-RD folder: " & dictReceived(key)(1) & " to " & reportsFolderPath & "\" & key & " - " & Err.Description
+               Err.Clear
+           End If
+           On Error GoTo ErrorHandler
+           Set subFolderReceived = fs.GetFolder(dictReceived(key)(1))
+           If Err.Number <> 0 Then
+               Debug.Print "Error accessing received folder: " & dictReceived(key)(1) & " - " & Err.Description
+               GoTo NextKey
+           End If
+           On Error GoTo ErrorHandler
+           For Each fileReceived In subFolderReceived.Files
+               On Error Resume Next
+               If UCase(Right(fileReceived.Name, 4)) = ".TXT" Then
+                   Dim folderFileDate As String
+                   folderFileDate = Format(fileReceived.DateLastModified, "yyyymmdd")
+                   Dim folderNewFileName As String
+                   folderNewFileName = folderFileDate & "_" & fileReceived.Name
+                   targetPath = reportsFolderPath & "\" & key & "\" & fileReceived.Name
+                   If fs.FileExists(targetPath) And Not fs.FileExists(reportsFolderPath & "\" & key & "\" & folderNewFileName) Then
+                       fs.MoveFile targetPath, reportsFolderPath & "\" & key & "\" & folderNewFileName
+                   End If
+               End If
+               If UCase(Right(fileReceived.Name, 5)) = ".XLSX" And UCase(Left(fileReceived.Name, 6)) <> "A15596" Then
+                   targetPath = reportsFolderPath & "\" & key & "\old\" & fileReceived.Name
+                   If fs.FileExists(reportsFolderPath & "\" & key & "\" & fileReceived.Name) And Not fs.FileExists(targetPath) Then
+                       fs.MoveFile reportsFolderPath & "\" & key & "\" & fileReceived.Name, targetPath
+                   End If
+               End If
+               If UCase(Left(fileReceived.Name, 7)) = "A15596A" Then
+                   If fs.FileExists(referenceFolderPath & "\" & fileReceived.Name) Then
+                       fs.DeleteFile referenceFolderPath & "\" & fileReceived.Name
+                   End If
+                   fs.CopyFile subFolderReceived.Path & "\" & fileReceived.Name, referenceFolderPath & "\" & fileReceived.Name, True
+                   If Err.Number = 0 Then
+                       updateList = updateList & fileReceived.Name & " (更新 " & Format(fileReceived.DateLastModified, "yyyy/mm/dd hh:nn") & "); "
+                   Else
+                       Debug.Print "Error copying " & fileReceived.Name & ": " & Err.Description
+                   End If
+               End If
+               On Error GoTo ErrorHandler
+           Next fileReceived
+           If Len(updateList) > 0 Then
+               ws.Range("D" & rowIndex).Value = Replace(Left(updateList, Len(updateList) - 2), "; ", vbCrLf)
+               ws.Range("D" & rowIndex).WrapText = True
+           End If
+       End If
+NextKey:
+       rowIndex = rowIndex + 1
+   Next key
+
+   If Len(specialUpdateList) > 0 Then
+       ws.Range("A" & rowIndex).Value = "特別ファイル"
+       ws.Range("B" & rowIndex).Value = ""
+       ws.Range("C" & rowIndex).Value = ""
+       ws.Range("D" & rowIndex).Value = Replace(Left(specialUpdateList, Len(specialUpdateList) - 2), "; ", vbCrLf)
+       ws.Range("D" & rowIndex).WrapText = True
+       rowIndex = rowIndex + 1
+   End If
+
+   With ws.Range("A1:D" & rowIndex - 1)
+       .Borders.LineStyle = xlContinuous
+       .Columns.AutoFit
+   End With
+
+   Exit Sub
+
+ErrorHandler:
+   Debug.Print "エラー " & Err.Number & ": " & Err.Description
+   MsgBox "エラーが発生しました: " & Err.Description & " (エラー番号: " & Err.Number & ")", vbCritical, "エラー"
+   Set folderReceived = Nothing
+   Set folderLatest = Nothing
+   Set folderReports = Nothing
+   Set folderReference = Nothing
+   Set folderScreenList = Nothing
+   Set fs = Nothing
+   Set ws = Nothing
+   Set dictReceived = Nothing
+   Set dictLatest = Nothing
+   Set fileDictReceived = Nothing
+   Set fileDictLatest = Nothing
+End Sub
+
+Private Sub ScanSubFoldersForScreenList(ByVal fs As Object, ByVal folder As Object, ByVal screenListPath As String, ByVal screenListBackupPath As String, ByRef updateList As String, ByRef foundScreenListFile As Boolean)
+    Dim subFolder As Object
+    Dim file As Object
+    Dim folderScreenList As Object
+    For Each subFolder In folder.SubFolders
+        If UCase(subFolder.Name) Like "LO-DR_画面・帳票一覧_（別紙）*" Then
+            For Each file In subFolder.Files
+                If UCase(file.Name) Like "LO-DR_画面・帳票一覧_（別紙）*" Then
+                    On Error Resume Next
+                    Set folderScreenList = fs.GetFolder(screenListPath)
+                    For Each fileLatest In folderScreenList.Files
+                        If UCase(fileLatest.Name) Like "LO-DR_画面・帳票一覧_（別紙）*" Then
+                            Dim targetPath As String
+                            targetPath = screenListBackupPath & "\" & fileLatest.Name
+                            If Not fs.FileExists(targetPath) Then
+                                fs.MoveFile fileLatest.Path, targetPath
+                                If Err.Number <> 0 Then
+                                    Debug.Print "Error moving LO-DR file in subfolder: " & fileLatest.Path & " - " & Err.Description
+                                End If
+                            Else
+                                Debug.Print "File already exists in old folder, skipping: " & targetPath
+                            End If
+                        End If
+                    Next fileLatest
+                    On Error GoTo 0
+                    fs.CopyFile file.Path, screenListPath & "\" & file.Name, True
+                    If Err.Number = 0 Then
+                        updateList = updateList & file.Name & " (更新 " & Format(file.DateLastModified, "yyyy/mm/dd hh:nn") & "); "
+                        foundScreenListFile = True
+                    Else
+                        Debug.Print "Error copying LO-DR file from subfolder: " & file.Path & " - " & Err.Description
+                    End If
+                    On Error GoTo 0
+                End If
+            Next file
+        Else
+            Call ScanSubFoldersForScreenList(fs, subFolder, screenListPath, screenListBackupPath, updateList, foundScreenListFile)
+        End If
+    Next subFolder
+End Sub
+
+Private Sub ScanSubFoldersForIssueManagement(ByVal fs As Object, ByVal folder As Object, ByVal issueManagementPath As String, ByVal issueManagementBackupPath As String, ByRef updateList As String, ByRef foundIssueManagementFile As Boolean)
+    Dim subFolder As Object
+    Dim file As Object
+    Dim folderIssueManagement As Object
+    For Each subFolder In folder.SubFolders
+        For Each file In subFolder.Files
+            If UCase(file.Name) Like "課題管理*" Then
+                On Error Resume Next
+                Set folderIssueManagement = fs.GetFolder(issueManagementPath)
+                For Each fileLatest In folderIssueManagement.Files
+                    If UCase(fileLatest.Name) Like "課題管理*" Then
+                        Dim targetPath As String
+                        targetPath = issueManagementBackupPath & "\" & fileLatest.Name
+                        If Not fs.FileExists(targetPath) Then
+                            fs.MoveFile fileLatest.Path, targetPath
+                            If Err.Number <> 0 Then
+                                Debug.Print "Error moving Issue Management file in subfolder: " & fileLatest.Path & " - " & Err.Description
+                            End If
+                        Else
+                            Debug.Print "File already exists in old folder, skipping: " & targetPath
+                        End If
+                    End If
+                Next fileLatest
+                On Error GoTo 0
+                fs.CopyFile file.Path, issueManagementPath & "\" & file.Name, True
+                If Err.Number = 0 Then
+                    updateList = updateList & file.Name & " (更新 " & Format(file.DateLastModified, "yyyy/mm/dd hh:nn") & "); "
+                    foundIssueManagementFile = True
+                Else
+                    Debug.Print "Error copying Issue Management file from subfolder: " & file.Path & " - " & Err.Description
+                End If
+                On Error GoTo 0
+            End If
+        Next file
+        Call ScanSubFoldersForIssueManagement(fs, subFolder, issueManagementPath, issueManagementBackupPath, updateList, foundIssueManagementFile)
+    Next subFolder
+End Sub
+
+Private Sub ScanSubFoldersForBF(ByVal fs As Object, ByVal folder As Object, ByRef dict As Object, ByRef found As Boolean, ByVal rootPath As String)
+    Dim subFolder As Object
+    Dim folderName As String
+    Dim folderPath As String
+    For Each subFolder In folder.SubFolders
+        folderName = subFolder.Name
+        folderPath = subFolder.Path
+        If UCase(Left(folderName, 5)) = "BF-RD" And fs.FolderExists(folderPath) Then
+            dict(folderName) = Array(subFolder.DateLastModified, folderPath)
+            found = True
+        End If
+        Call ScanSubFoldersForBF(fs, subFolder, dict, found, rootPath)
+    Next subFolder
+End Sub
+
+
+
+
+
+
